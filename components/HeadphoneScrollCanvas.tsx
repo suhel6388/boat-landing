@@ -15,7 +15,7 @@ function getFramePath(index: number): string {
 }
 
 /**
- * Smoothly maps a value `p` inside [inStart, inEnd] with a fade-in and fade-out
+ * Smoothly maps a value `p` inside [start, end] with a fade-in and fade-out
  * envelope, returning an opacity in [0, 1].
  */
 function beatEnvelope(
@@ -39,13 +39,47 @@ function beatEnvelope(
   return 1;
 }
 
+/**
+ * Piecewise smoothstep time-remapping for Apple-style slow-motion disassembly:
+ * - 0.00 -> 0.12 : Assembled hero hold (frames 0 -> 12)
+ * - 0.12 -> 0.44 : Slow-motion 3D disassembly (frames 12 -> 42)
+ * - 0.44 -> 0.68 : Peak exploded internal tech showcase (frames 42 -> 62)
+ * - 0.68 -> 0.88 : Graceful reassembly (frames 62 -> 86)
+ * - 0.88 -> 1.00 : Final hero lock (frames 86 -> 95)
+ */
+function mapScrollToFrame(p: number): number {
+  const clamped = Math.max(0, Math.min(1, p));
+
+  const segments: [number, number, number, number][] = [
+    [0.0, 0.12, 0, 12],
+    [0.12, 0.44, 12, 42],
+    [0.44, 0.68, 42, 62],
+    [0.68, 0.88, 62, 86],
+    [0.88, 1.0, 86, FRAME_COUNT - 1],
+  ];
+
+  for (const [s0, s1, f0, f1] of segments) {
+    if (clamped <= s1) {
+      const localT = (clamped - s0) / Math.max(s1 - s0, 0.0001);
+      // Smoothstep easing inside each phase for weighted, cinema-grade motion
+      const eased = localT * localT * (3 - 2 * localT);
+      // Blend 65% linear + 35% eased so scrubbing stays responsive yet velvety
+      const t = localT * 0.65 + eased * 0.35;
+      return f0 + t * (f1 - f0);
+    }
+  }
+
+  return FRAME_COUNT - 1;
+}
+
 export default function HeadphoneScrollCanvas() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const imagesRef = useRef<(HTMLImageElement | null)[]>(
     Array.from({ length: FRAME_COUNT }, () => null)
   );
-  const currentFrameRef = useRef<number>(0);
+  const targetFrameRef = useRef<number>(0);
+  const renderedFrameRef = useRef<number>(0);
   const [progress, setProgress] = useState<number>(0);
   const [loadedCount, setLoadedCount] = useState<number>(0);
 
@@ -60,26 +94,28 @@ export default function HeadphoneScrollCanvas() {
     let isMounted = true;
     let rafId: number | null = null;
 
-    const drawFrame = (frameIndex: number) => {
-      const clamped = Math.max(0, Math.min(FRAME_COUNT - 1, Math.round(frameIndex)));
-      const img = imagesRef.current[clamped];
-
-      // Fall back to nearest loaded frame if user scrubs ahead of preload
-      let renderImg = img;
-      if (!renderImg || !renderImg.complete || renderImg.naturalWidth === 0) {
-        for (let offset = 1; offset < FRAME_COUNT; offset++) {
-          const prev = imagesRef.current[clamped - offset];
-          if (prev && prev.complete && prev.naturalWidth > 0) {
-            renderImg = prev;
-            break;
-          }
-          const next = imagesRef.current[clamped + offset];
-          if (next && next.complete && next.naturalWidth > 0) {
-            renderImg = next;
-            break;
-          }
-        }
+    const getAvailableImage = (index: number): HTMLImageElement | null => {
+      const direct = imagesRef.current[index];
+      if (direct && direct.complete && direct.naturalWidth > 0) {
+        return direct;
       }
+      for (let offset = 1; offset < FRAME_COUNT; offset++) {
+        const prev = imagesRef.current[index - offset];
+        if (prev && prev.complete && prev.naturalWidth > 0) return prev;
+        const next = imagesRef.current[index + offset];
+        if (next && next.complete && next.naturalWidth > 0) return next;
+      }
+      return null;
+    };
+
+    const drawBlendedFrame = (frameValue: number) => {
+      const clamped = Math.max(0, Math.min(FRAME_COUNT - 1, frameValue));
+      const baseIndex = Math.floor(clamped);
+      const nextIndex = Math.min(FRAME_COUNT - 1, baseIndex + 1);
+      const blend = clamped - baseIndex;
+
+      const baseImg = getAvailableImage(baseIndex);
+      const nextImg = nextIndex !== baseIndex ? getAvailableImage(nextIndex) : null;
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const width = window.innerWidth;
@@ -93,38 +129,55 @@ export default function HeadphoneScrollCanvas() {
       }
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalAlpha = 1;
       ctx.fillStyle = "#050505";
       ctx.fillRect(0, 0, width, height);
 
-      if (!renderImg || !renderImg.complete || renderImg.naturalWidth === 0) {
-        return;
-      }
+      if (!baseImg) return;
 
-      const imgAspect = renderImg.naturalWidth / renderImg.naturalHeight;
+      // Subtle Apple-style lens push-in during exploded internal tech showcase
+      const normalized = clamped / (FRAME_COUNT - 1);
+      const explosionBell = Math.sin(normalized * Math.PI);
+      const zoom = 1 + explosionBell * 0.055;
+
+      const imgAspect = baseImg.naturalWidth / baseImg.naturalHeight;
       const viewAspect = width / height;
 
       let drawWidth: number;
       let drawHeight: number;
 
       if (viewAspect > imgAspect) {
-        // Wider viewport: fit by height or slight fill
-        drawHeight = height;
-        drawWidth = height * imgAspect;
+        drawHeight = height * zoom;
+        drawWidth = drawHeight * imgAspect;
       } else {
-        // Taller viewport (mobile/portrait): fit width with breathing room
-        drawWidth = width;
-        drawHeight = width / imgAspect;
+        drawWidth = width * zoom;
+        drawHeight = drawWidth / imgAspect;
       }
 
       const dx = (width - drawWidth) / 2;
       const dy = (height - drawHeight) / 2;
 
-      ctx.drawImage(renderImg, dx, dy, drawWidth, drawHeight);
+      // Base frame
+      ctx.globalAlpha = 1;
+      ctx.drawImage(baseImg, dx, dy, drawWidth, drawHeight);
+
+      // Sub-frame optical cross-fade for silky slow-motion between discrete frames
+      if (nextImg && nextImg !== baseImg && blend > 0.005) {
+        ctx.globalAlpha = blend;
+        ctx.drawImage(nextImg, dx, dy, drawWidth, drawHeight);
+        ctx.globalAlpha = 1;
+      }
     };
 
-    const scheduleDraw = (frameIndex: number) => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => drawFrame(frameIndex));
+    // Continuous smooth damping loop for sub-frame slow-motion interpolation
+    const animateCanvas = () => {
+      if (!isMounted) return;
+      const diff = targetFrameRef.current - renderedFrameRef.current;
+      if (Math.abs(diff) > 0.002) {
+        renderedFrameRef.current += diff * 0.14;
+        drawBlendedFrame(renderedFrameRef.current);
+      }
+      rafId = requestAnimationFrame(animateCanvas);
     };
 
     // Preload all 96 frames, prioritizing frame 0 first
@@ -138,8 +191,8 @@ export default function HeadphoneScrollCanvas() {
         imagesRef.current[index] = img;
         loaded += 1;
         setLoadedCount(loaded);
-        if (index === 0 || Math.round(currentFrameRef.current) === index) {
-          scheduleDraw(currentFrameRef.current);
+        if (index === 0) {
+          drawBlendedFrame(renderedFrameRef.current);
         }
       };
     };
@@ -149,10 +202,11 @@ export default function HeadphoneScrollCanvas() {
       loadFrame(i);
     }
 
-    // Initialize Lenis smooth scroll synced with GSAP ScrollTrigger
+    // Weighted, ultra-smooth Lenis scroll synced with GSAP ScrollTrigger
     const lenis = new Lenis({
-      lerp: 0.085,
+      lerp: 0.055,
       smoothWheel: true,
+      wheelMultiplier: 0.85,
     });
 
     lenis.on("scroll", ScrollTrigger.update);
@@ -167,18 +221,18 @@ export default function HeadphoneScrollCanvas() {
       trigger: container,
       start: "top top",
       end: "bottom bottom",
-      scrub: 0.35,
+      scrub: 0.65,
       onUpdate: (self) => {
         const p = self.progress;
         setProgress(p);
-        const targetFrame = p * (FRAME_COUNT - 1);
-        currentFrameRef.current = targetFrame;
-        scheduleDraw(targetFrame);
+        targetFrameRef.current = mapScrollToFrame(p);
       },
     });
 
+    rafId = requestAnimationFrame(animateCanvas);
+
     const handleResize = () => {
-      scheduleDraw(currentFrameRef.current);
+      drawBlendedFrame(renderedFrameRef.current);
       ScrollTrigger.refresh();
     };
     window.addEventListener("resize", handleResize);
@@ -193,14 +247,25 @@ export default function HeadphoneScrollCanvas() {
     };
   }, []);
 
-  // Compute beat opacities
-  const heroOpacity = beatEnvelope(progress, 0.0, 0.02, 0.11, 0.17, true, false);
-  const engineeringOpacity = beatEnvelope(progress, 0.16, 0.22, 0.35, 0.42);
-  const ancOpacity = beatEnvelope(progress, 0.41, 0.47, 0.60, 0.67);
-  const soundOpacity = beatEnvelope(progress, 0.66, 0.72, 0.80, 0.86);
-  const ctaOpacity = beatEnvelope(progress, 0.85, 0.90, 0.98, 1.0, false, true);
+  // Compute beat opacities aligned with slow-motion disassembly phases
+  const heroOpacity = beatEnvelope(progress, 0.0, 0.02, 0.10, 0.16, true, false);
+  const engineeringOpacity = beatEnvelope(progress, 0.15, 0.22, 0.37, 0.44);
+  const ancOpacity = beatEnvelope(progress, 0.43, 0.49, 0.61, 0.68);
+  const soundOpacity = beatEnvelope(progress, 0.67, 0.72, 0.81, 0.87);
+  const ctaOpacity = beatEnvelope(progress, 0.86, 0.91, 0.98, 1.0, false, true);
 
   const preloadPercent = Math.round((loadedCount / FRAME_COUNT) * 100);
+
+  const stageLabel =
+    progress < 0.14
+      ? "STAGE 01 · ASSEMBLED HERO"
+      : progress < 0.44
+        ? "STAGE 02 · SLOW-MOTION DISASSEMBLY"
+        : progress < 0.68
+          ? "STAGE 03 · EXPLODED ARCHITECTURE"
+          : progress < 0.88
+            ? "STAGE 04 · PRECISION REASSEMBLY"
+            : "STAGE 05 · FLAGSHIP READY";
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -211,7 +276,7 @@ export default function HeadphoneScrollCanvas() {
     <section
       id="scrollytelling"
       ref={containerRef}
-      className="relative h-[460vh] w-full bg-[#050505]"
+      className="relative h-[620vh] w-full bg-[#050505]"
     >
       {/* Sticky Full-Viewport Stage */}
       <div className="sticky top-0 h-screen w-full overflow-hidden bg-[#050505]">
@@ -221,11 +286,11 @@ export default function HeadphoneScrollCanvas() {
         {/* Subtle architectural grid */}
         <div className="subtle-grid pointer-events-none absolute inset-0 z-0 opacity-45" />
 
-        {/* HTML5 Canvas for 96-frame image sequence */}
+        {/* HTML5 Canvas for 96-frame sub-frame blended image sequence */}
         <canvas
           ref={canvasRef}
           className="relative z-10 block h-full w-full"
-          aria-label="Sony WH-1000XM6 exploded engineering sequence"
+          aria-label="Sony WH-1000XM6 slow-motion exploded engineering sequence"
         />
 
         {/* Seamless radial vignette so frame edges dissolve into #050505 */}
@@ -280,7 +345,7 @@ export default function HeadphoneScrollCanvas() {
           </div>
         </div>
 
-        {/* BEAT 2: ENGINEERING REVEAL (15–40%) — Left Aligned */}
+        {/* BEAT 2: SLOW-MOTION DISASSEMBLY / ENGINEERING REVEAL (15–44%) — Left Aligned */}
         <div
           className="pointer-events-none absolute inset-0 z-30 flex items-center px-6 sm:px-12 lg:px-20"
           style={{
@@ -304,7 +369,7 @@ export default function HeadphoneScrollCanvas() {
           </div>
         </div>
 
-        {/* BEAT 3: NOISE CANCELLING & MICROPHONES (40–65%) — Right Aligned */}
+        {/* BEAT 3: EXPLODED VIEW / NOISE CANCELLING & MICROPHONES (43–68%) — Right Aligned */}
         <div
           className="pointer-events-none absolute inset-0 z-30 flex items-center justify-end px-6 sm:px-12 lg:px-20"
           style={{
@@ -336,7 +401,7 @@ export default function HeadphoneScrollCanvas() {
           </div>
         </div>
 
-        {/* BEAT 4: SOUND & UPSCALING (65–85%) — Left Aligned */}
+        {/* BEAT 4: SOUND & UPSCALING (67–87%) — Left Aligned */}
         <div
           className="pointer-events-none absolute inset-0 z-30 flex items-center px-6 sm:px-12 lg:px-20"
           style={{
@@ -360,7 +425,7 @@ export default function HeadphoneScrollCanvas() {
           </div>
         </div>
 
-        {/* BEAT 5: REASSEMBLY & CTA (85–100%) — Centered */}
+        {/* BEAT 5: REASSEMBLY & CTA (86–100%) — Centered */}
         <div
           className={`absolute inset-0 z-30 flex flex-col items-center justify-end px-6 pb-14 text-center sm:pb-16 ${
             ctaOpacity > 0.25 ? "pointer-events-auto" : "pointer-events-none"
@@ -405,6 +470,12 @@ export default function HeadphoneScrollCanvas() {
               Engineered for airports, offices, and everything in between.
             </p>
           </div>
+        </div>
+
+        {/* Discreet Stage Telemetry Pill */}
+        <div className="pointer-events-none absolute bottom-4 left-5 z-40 hidden items-center gap-2 rounded-full border border-white/[0.08] bg-[#050505]/70 px-3 py-1 text-[10px] font-medium tracking-[0.18em] text-white/45 backdrop-blur-md sm:inline-flex">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#00D6FF]/80" />
+          {stageLabel}
         </div>
 
         {/* Minimalist Scroll Progress Hairline & Frame Preload Indicator */}
