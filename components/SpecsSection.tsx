@@ -121,14 +121,6 @@ export default function SpecsSection() {
           </p>
         </div>
       </section>
-
-      {/* Minimalist Footer */}
-      <footer className="border-t border-white/[0.06] bg-[#050505] py-8 text-center text-xs text-white/35">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-3 px-6 sm:flex-row sm:px-8">
-          <span>WH‑1000XM6 Flagship Wireless Noise Cancelling Headphones</span>
-          <span>Engineered for silence.</span>
-        </div>
-      </footer>
     </div>
   );
 }
