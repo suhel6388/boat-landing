@@ -311,36 +311,51 @@ export default function HeadphoneScrollCanvas() {
           }}
         />
 
-        {/* BEAT 1: HERO / INTRO (0–15%) */}
+        {/* BEAT 1: MINIMAL HERO CHROME (0–12%) — Unobstructed product architecture */}
         <div
-          className="pointer-events-none absolute inset-0 z-30 flex flex-col items-center justify-between px-6 pt-20 pb-12 text-center transition-transform duration-300 ease-out"
-          style={{
-            opacity: heroOpacity,
-            transform: `translateY(${(1 - heroOpacity) * -14}px)`,
-          }}
+          className={`absolute inset-0 z-30 transition-opacity duration-300 ${
+            heroOpacity > 0.15 ? "pointer-events-auto" : "pointer-events-none"
+          }`}
+          style={{ opacity: heroOpacity }}
         >
-          <div className="mt-4 flex max-w-3xl flex-col items-center">
-            <span className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3.5 py-1 text-[11px] font-medium tracking-[0.22em] text-[#00D6FF]/90 uppercase backdrop-blur-md">
+          {/* Top-Left: Elegant Minimal Logo */}
+          <div className="absolute top-6 left-6 flex items-center gap-2.5 sm:top-8 sm:left-10">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full border border-white/15 bg-white/[0.03] backdrop-blur-md">
               <span className="h-1.5 w-1.5 rounded-full bg-[#00D6FF] shadow-[0_0_8px_#00D6FF]" />
-              Flagship Wireless Noise Cancelling
             </span>
-            <h1 className="heading-gradient text-4xl font-semibold tracking-[-0.035em] sm:text-6xl md:text-7xl">
-              Sony WH‑1000XM6
-            </h1>
-            <p className="mt-3 text-lg font-medium tracking-tight text-white/90 sm:text-2xl">
-              Silence, perfected.
-            </p>
+            <span className="text-xs font-medium tracking-[0.2em] text-white/90 uppercase">
+              WH‑1000XM6
+            </span>
           </div>
 
-          <div className="flex flex-col items-center gap-4">
-            <p className="max-w-md text-sm leading-relaxed text-white/60 sm:text-base">
-              Flagship wireless noise cancelling, re‑engineered for a world that never stops.
-            </p>
-            <div className="flex flex-col items-center gap-2 pt-1">
-              <span className="text-[10px] font-medium tracking-[0.25em] text-white/40 uppercase">
-                Scroll to disassemble
-              </span>
-              <div className="h-7 w-px bg-gradient-to-b from-[#00D6FF]/70 to-transparent" />
+          {/* Top-Right: Minimal Navigation Bar */}
+          <nav
+            aria-label="Hero Navigation"
+            className="absolute top-6 right-6 flex items-center gap-5 sm:top-8 sm:right-10 sm:gap-7"
+          >
+            <button
+              type="button"
+              onClick={() => scrollToSection("specs")}
+              className="text-xs font-normal tracking-wide text-white/60 transition-colors duration-200 hover:text-white"
+            >
+              Specs
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection("buy")}
+              className="rounded-full border border-white/15 bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium tracking-tight text-white/90 backdrop-blur-md transition-all duration-200 hover:border-[#00D6FF]/50 hover:text-white"
+            >
+              Pre-order
+            </button>
+          </nav>
+
+          {/* Bottom-Center: Small Animated Scroll Indicator */}
+          <div className="pointer-events-none absolute bottom-8 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2.5">
+            <span className="text-[10px] font-medium tracking-[0.28em] text-white/45 uppercase">
+              Scroll
+            </span>
+            <div className="relative h-8 w-px overflow-hidden bg-white/15">
+              <div className="h-3.5 w-full animate-[bounce_2s_ease-in-out_infinite] bg-gradient-to-b from-transparent via-[#00D6FF] to-transparent" />
             </div>
           </div>
         </div>
