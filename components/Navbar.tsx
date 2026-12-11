@@ -10,6 +10,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { label: "Overview", target: "scrollytelling", scrollFraction: 0.0 },
+  { label: "About", target: "about" },
   { label: "Technology", target: "scrollytelling", scrollFraction: 0.27 },
   { label: "Noise Cancelling", target: "scrollytelling", scrollFraction: 0.52 },
   { label: "Specs", target: "specs" },
